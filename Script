@@ -1,0 +1,183 @@
+local player = game.Players.LocalPlayer
+local pgui = player:WaitForChild("PlayerGui")
+local ts = game:GetService("TweenService")
+local uis = game:GetService("UserInputService")
+
+-- Путь: Players -> Ник -> leaderstats -> Stage
+local stats = player:WaitForChild("leaderstats", 10)
+local stageValue = stats and stats:WaitForChild("Stage", 10)
+
+if pgui:FindFirstChild("FinalValueGui") then pgui.FinalValueGui:Destroy() end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "FinalValueGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = pgui
+
+-- Функция стиля (Светящиеся обводки ярче фона)
+local function applyGlowStyle(obj, theme)
+	local corner = Instance.new("UICorner", obj)
+	corner.CornerRadius = UDim.new(0, 10)
+	
+	local stroke = Instance.new("UIStroke", obj)
+	stroke.Thickness = 2.5
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	
+	local grad = Instance.new("UIGradient", obj)
+	grad.Rotation = 45
+	
+	if theme == "Main" then
+		grad.Color = ColorSequence.new(Color3.fromRGB(40, 40, 50), Color3.fromRGB(15, 15, 20))
+		stroke.Color = Color3.fromRGB(110, 110, 255) -- Светлее основного фона
+	elseif theme == "Teleport" then
+		grad.Color = ColorSequence.new(Color3.fromRGB(0, 120, 255), Color3.fromRGB(0, 60, 160))
+		stroke.Color = Color3.fromRGB(150, 230, 255) -- Яркий голубой неон
+	elseif theme == "Drag" then
+		grad.Color = ColorSequence.new(Color3.fromRGB(180, 180, 185), Color3.fromRGB(130, 130, 135))
+		stroke.Color = Color3.fromRGB(245, 245, 250) -- Почти белый для контраста
+	end
+	return stroke
+end
+
+local function createText(parent, text, size, color)
+	local label = Instance.new("TextLabel", parent)
+	label.Size = UDim2.new(1, 0, 1, 0)
+	label.BackgroundTransparency = 1
+	label.Text = text
+	label.TextColor3 = color or Color3.fromRGB(255, 255, 255)
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = size
+	label.ZIndex = 100
+	return label
+end
+
+-- UI Элементы
+local main = Instance.new("Frame", screenGui)
+main.Size = UDim2.new(0, 220, 0, 160)
+main.Position = UDim2.new(0.5, -110, 0.5, -80)
+main.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+applyGlowStyle(main, "Main")
+
+local tpBtn = Instance.new("Frame", main)
+tpBtn.Size = UDim2.new(0.85, 0, 0, 45)
+tpBtn.Position = UDim2.new(0.075, 0, 0.15, 0)
+tpBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+applyGlowStyle(tpBtn, "Teleport")
+
+local tpText = createText(tpBtn, "START AUTO-TP", 14)
+local tpClick = Instance.new("TextButton", tpBtn)
+tpClick.Size = UDim2.new(1, 0, 1, 0); tpClick.BackgroundTransparency = 1; tpClick.Text = ""
+
+local dragBtn = Instance.new("Frame", main)
+dragBtn.Size = UDim2.new(0.85, 0, 0, 35)
+dragBtn.Position = UDim2.new(0.075, 0, 0.55, 0)
+dragBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+local dragStroke = applyGlowStyle(dragBtn, "Drag")
+
+local dragText = createText(dragBtn, "🔓 DRAG: ON", 13, Color3.fromRGB(40, 40, 40))
+local dragClick = Instance.new("TextButton", dragBtn)
+dragClick.Size = UDim2.new(1, 0, 1, 0); dragClick.BackgroundTransparency = 1; dragClick.Text = ""
+
+--- ЛОГИКА DRAG ---
+local locked, isTeleporting = false, false
+local dragging, dragStart, startPos
+
+dragClick.MouseButton1Click:Connect(function()
+	locked = not locked
+	local tInfo = TweenInfo.new(0.3)
+	if locked then
+		dragText.Text = "🔒 DRAG: OFF"
+		dragText.TextColor3 = Color3.fromRGB(255, 255, 255)
+		ts:Create(dragBtn, tInfo, {BackgroundColor3 = Color3.fromRGB(180, 40, 40)}):Play()
+		ts:Create(dragStroke, tInfo, {Color = Color3.fromRGB(255, 140, 140)}):Play() -- Обводка светлее красного фона
+	else
+		dragText.Text = "🔓 DRAG: ON"
+		dragText.TextColor3 = Color3.fromRGB(40, 40, 40)
+		ts:Create(dragBtn, tInfo, {BackgroundColor3 = Color3.fromRGB(255, 255, 255)}):Play()
+		ts:Create(dragStroke, tInfo, {Color = Color3.fromRGB(245, 245, 250)}):Play()
+	end
+end)
+
+main.InputBegan:Connect(function(input)
+	if not locked and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+		dragging, dragStart, startPos = true, input.Position, main.Position
+	end
+end)
+
+uis.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+uis.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+end)
+
+--- ТЕЛЕПОРТ ПО ДАННЫМ LEADERSTATS ---
+tpClick.MouseButton1Click:Connect(function()
+	if isTeleporting then return end
+	local folder = workspace:FindFirstChild("Checkpoints")
+	
+	if not folder or not stageValue then 
+		tpText.Text = "VALUE NOT FOUND"
+		return 
+	end
+
+	isTeleporting = true
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChild("Humanoid")
+	
+	-- Берем этап напрямую из Value
+	local currentStage = stageValue.Value
+	tpText.Text = "STARTING: " .. currentStage
+	task.wait(0.5)
+
+	for i = currentStage, 500 do -- Лимит до 500 этапов
+		if not hum or hum.Health <= 0 or not hrp then break end
+
+		local cp = folder:FindFirstChild(tostring(i))
+		if cp then
+			-- Призрачный режим (пролет сквозь лазеры)
+			for _, p in pairs(char:GetChildren()) do
+				if p:IsA("BasePart") then p.CanCollide = false end
+			end
+
+			local h = (i >= 33 and i <= 36) and 12 or 2.5
+			hrp.Velocity = Vector3.new(0, 0, 0)
+			hrp.CFrame = cp.CFrame * CFrame.new(0, h, 0)
+			
+			-- ЖЕСТКАЯ ПРОВЕРКА: Ждем пока ты окажешься на месте
+			local success = false
+			local checkTimer = 0
+			while not success and checkTimer < 15 do
+				task.wait(0.1)
+				checkTimer = checkTimer + 1
+				-- Если мы рядом ИЛИ сервер уже засчитал нам следующий этап
+				if (hrp.Position - cp.Position).Magnitude < 10 or stageValue.Value > i then
+					success = true
+					tpText.Text = "STAGE: " .. i
+				else
+					hrp.CFrame = cp.CFrame * CFrame.new(0, h, 0)
+				end
+			end
+			
+			if not success then
+				tpText.Text = "STUCK AT " .. i
+				break
+			end
+			task.wait(0.12) -- Время для надежного засчета сервером
+		end
+	end
+	
+	if char then
+		for _, p in pairs(char:GetChildren()) do
+			if p:IsA("BasePart") then p.CanCollide = true end
+		end
+	end
+	
+	tpText.Text = "FINISHED"
+	isTeleporting = false
+end)
